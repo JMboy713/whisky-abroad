@@ -63,7 +63,8 @@ function show(...nodes) {
 
 const today = () => new Date().toLocaleDateString('sv-SE');
 const yen = (item) => `¥${item.priceJpy.toLocaleString('ko-KR')}`;
-const spec = (item) => `${item.volumeMl}ml · ${item.taxType === 'TAX_FREE' ? '면세가' : '세금 포함'}`;
+const TAX_LABELS = { TAX_INCLUDED: '세금 포함', TAX_EXCLUDED: '세금 별도', DUTY_FREE: '공항 면세점' };
+const spec = (item) => `${item.volumeMl}ml · ${TAX_LABELS[item.taxType]}`;
 
 function priceLine(item, extra = '') {
   return el('div', { className: 'line' },
@@ -245,7 +246,7 @@ function itemFields() {
     field('위스키', el('input', { name: 'whiskyName', required: true, maxLength: 100, placeholder: '예: 야마자키 12년' }), 'wide'),
     field('가격(엔)', el('input', { name: 'priceJpy', type: 'number', min: 1, max: 100000000, required: true })),
     field('용량(ml)', el('input', { name: 'volumeMl', type: 'number', min: 1, max: 10000, value: 700, required: true })),
-    field('구분', el('select', { name: 'taxType' }, option('TAX_INCLUDED', '세금 포함'), option('TAX_FREE', '면세가'))));
+    field('구분', el('select', { name: 'taxType' }, ...Object.entries(TAX_LABELS).map(([value, text]) => option(value, text)))));
   fieldset.append(el('button', {
     type: 'button', className: 'plain wide',
     onclick: () => { if (fieldset.parentElement.children.length > 1) fieldset.remove(); },
@@ -257,7 +258,7 @@ function showPostForm(store) {
   view++;
   const nickname = el('input', { required: true, maxLength: 30 });
   const visitedOn = el('input', { type: 'date', required: true, max: today(), value: today() });
-  const memo = el('textarea', { rows: 3, maxLength: 1000, placeholder: '재고, 구매 제한, 면세 조건 등' });
+  const memo = el('textarea', { rows: 3, maxLength: 1000, placeholder: '재고, 구매 제한, 할인 조건 등' });
   const items = el('div', { className: 'stack' }, itemFields());
   const button = el('button', {}, '올리기');
   const form = el('form', { className: 'stack' },
@@ -295,7 +296,7 @@ async function searchPrices(q) {
   const prices = await api(`/prices?q=${encodeURIComponent(q)}`);
   if (current !== view) return;
   show(el('h2', {}, `'${q}' 가격`),
-    el('p', { className: 'muted' }, '매장별 최근 가격을 싼 순서로 보여줍니다. 용량과 면세 여부를 함께 확인하세요.'),
+    el('p', { className: 'muted' }, '매장별 최근 가격을 싼 순서로 보여줍니다. 용량과 세금 구분을 함께 확인하세요. 세금 별도 가격은 실제로 낼 때 세금이 더해집니다.'),
     ...prices.map((price) => el('button', {
       type: 'button', className: 'row', onclick: () => openStore(price.store.id),
     }, price.store.name, el('div', { className: 'muted' }, regionOf(price.store)), priceLine(price.item, ` · ${price.visitedOn}`))),

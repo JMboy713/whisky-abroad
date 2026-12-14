@@ -46,7 +46,7 @@ class ApiTests {
 	private ResultActions share(Store store, String whisky, int price, String visitedOn) throws Exception {
 		return postJson("/api/stores/" + store.getId() + "/posts", """
 				{"nickname":"테스터","visitedOn":"%s","memo":"","items":[
-				{"whiskyName":"%s","volumeMl":700,"priceJpy":%d,"taxType":"TAX_FREE"}]}"""
+				{"whiskyName":"%s","volumeMl":700,"priceJpy":%d,"taxType":"TAX_EXCLUDED"}]}"""
 				.formatted(visitedOn, whisky, price));
 	}
 
@@ -113,6 +113,18 @@ class ApiTests {
 		mvc.perform(get("/api/prices").param("q", "YAMAZAKI 12"))
 				.andExpect(jsonPath("$", hasSize(2)))
 				.andExpect(jsonPath("$[0].store.id").value(cheap.getId()));
+	}
+
+	@Test
+	void keepsPricesWithDifferentTaxTypesSeparate() throws Exception {
+		Store store = store("a");
+		postJson("/api/stores/" + store.getId() + "/posts", """
+				{"nickname":"테스터","visitedOn":"2026-11-01","items":[
+				{"whiskyName":"야마자키","volumeMl":700,"priceJpy":1100,"taxType":"TAX_INCLUDED"},
+				{"whiskyName":"야마자키","volumeMl":700,"priceJpy":1000,"taxType":"TAX_EXCLUDED"},
+				{"whiskyName":"야마자키","volumeMl":700,"priceJpy":900,"taxType":"DUTY_FREE"}]}""")
+				.andExpect(status().isCreated());
+		mvc.perform(get("/api/stores/" + store.getId())).andExpect(jsonPath("$.latestPrices", hasSize(3)));
 	}
 
 	@Test

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>위스키 어브로드 - 일본 리쿼샵 가격 공유</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <aside>
+    <header>
+      <h1><button id="home" type="button">위스키 어브로드</button></h1>
+      <form id="search">
+        <input name="q" aria-label="위스키 이름" placeholder="위스키 이름으로 가격 찾기" maxlength="100">
+        <button>찾기</button>
+      </form>
+    </header>
+    <p id="message" role="status" hidden></p>
+    <main id="panel"></main>
+  </aside>
+  <section id="map" aria-label="리쿼샵 지도"></section>
+</body>
+</html>

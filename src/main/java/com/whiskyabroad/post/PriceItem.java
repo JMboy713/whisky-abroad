@@ -32,7 +32,8 @@ public class PriceItem {
 	private int priceJpy;
 
 	@Enumerated(EnumType.STRING)
-	@Column(nullable = false, length = 20)
+	// DB의 ENUM 타입을 쓰면 구분을 추가할 때마다 열을 바꿔야 해서 문자열로 저장한다
+	@Column(columnDefinition = "varchar(20) not null")
 	private TaxType taxType;
 
 	protected PriceItem() {

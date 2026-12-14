@@ -1,10 +1,12 @@
 package com.whiskyabroad.place;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -20,7 +22,7 @@ public class Nominatim {
 
 	public record Place(String name, String display_name, double lat, double lon) {}
 
-	private record Address(String country_code) {}
+	private record Address(@JsonProperty("ISO3166-2-lvl4") String isoCode) {}
 	private record Reverse(Address address) {}
 
 	private static final int CACHE_SIZE = 500;
@@ -60,11 +62,14 @@ public class Nominatim {
 		return places;
 	}
 
-	public boolean isInJapan(double lat, double lng) {
+	/** 일본이면 도도부현 코드(1~47), 아니면 빈 값 */
+	public Optional<Integer> findPrefecture(double lat, double lng) {
 		Reverse result = request(() -> client.get()
-				.uri("/reverse?lat={lat}&lon={lng}&format=jsonv2&zoom=3", lat, lng)
+				.uri("/reverse?lat={lat}&lon={lng}&format=jsonv2&zoom=5", lat, lng)
 				.retrieve().body(Reverse.class));
-		return result != null && result.address() != null && "jp".equals(result.address().country_code());
+		return Optional.ofNullable(result).map(Reverse::address).map(Address::isoCode)
+				.filter(code -> code.matches("JP-\\d{2}"))
+				.map(code -> Integer.valueOf(code.substring(3)));
 	}
 
 	private synchronized <T> T request(Supplier<T> call) {

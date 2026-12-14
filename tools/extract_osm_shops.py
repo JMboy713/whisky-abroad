@@ -1,45 +1,72 @@
-"""OSM 일본 덤프에서 주류 매장(shop=alcohol)만 뽑아 TSV로 저장한다.
+"""OSM 일본 덤프에서 주류 매장과 주류를 취급하는 체인점을 뽑아 원본 목록을 만든다.
 
 pip install osmium
 덤프: https://download.geofabrik.de/asia/japan-latest.osm.pbf
-python tools/extract_osm_shops.py japan.osm.pbf src/main/resources/osm-liquor-shops.tsv
+python tools/extract_osm_shops.py japan.osm.pbf tools/osm-shops-raw.tsv
+그다음 tools/build_shops.py로 한국어 이름을 붙인다.
 """
+import re
 import sys
 
 import osmium
-from osmium.filter import IdFilter, TagFilter
+from osmium.filter import IdFilter, KeyFilter
 
-source, target = sys.argv[1:]
-
-
-def shop_name(tags):
-    name = " ".join(tags.get("name", "").split())
-    branch = " ".join(tags.get("branch", "").split())
-    return f"{name} {branch}"[:100].strip() if branch and branch not in name else name[:100]
+# 주류 전문점은 아니지만 위스키를 파는 지점이 있는 체인점
+MIXED_CHAINS = re.compile(r"ビックカメラ|bic ?camera|ヨドバシ|yodobashi|ドン・?キホーテ|don quijote|コストコ|costco|成城石井", re.I)
+DEPARTMENT_STORES = re.compile(r"高島屋|髙島屋|伊勢丹|三越|大丸|松坂屋|西武|東武|そごう|阪急|阪神")
 
 
-shops, ways = [], []
-for obj in osmium.FileProcessor(source).with_filter(TagFilter(("shop", "alcohol"))):
-    name = shop_name(obj.tags)
-    if not name:
-        continue
-    if obj.is_node():
-        shops.append((f"node/{obj.id}", name, obj.lat, obj.lon))
-    elif obj.is_way():
-        ways.append((obj.id, name, {n.ref for n in obj.nodes}))
+def clean(text):
+    return " ".join(text.split())
 
-wanted = set().union(*(refs for _, _, refs in ways))
-points = {
-    node.id: (node.lat, node.lon)
-    for node in osmium.FileProcessor(source, osmium.osm.NODE).with_filter(IdFilter(wanted))
-}
-for way_id, name, refs in ways:
-    found = [points[ref] for ref in refs if ref in points]
-    if found:
-        lats, lons = zip(*found)
-        shops.append((f"way/{way_id}", name, (min(lats) + max(lats)) / 2, (min(lons) + max(lons)) / 2))
 
-with open(target, "w", encoding="utf-8", newline="\n") as out:
-    for osm_id, name, lat, lon in sorted(shops):
-        out.write(f"{osm_id}\t{name}\t{lat:.6f}\t{lon:.6f}\n")
-print(len(shops))
+def kind_of(tags):
+    shop = tags.get("shop")
+    if shop == "alcohol":
+        return "liquor"
+    names = " ".join(tags.get(key, "") for key in ("name", "name:ja", "name:en", "brand"))
+    if shop == "duty_free" or MIXED_CHAINS.search(names):
+        return "mixed"
+    if shop == "department_store" and DEPARTMENT_STORES.search(names):
+        return "mixed"
+    return None
+
+
+def main():
+    source, target = sys.argv[1:]
+    shops, ways = [], []
+    for obj in osmium.FileProcessor(source, osmium.osm.NODE | osmium.osm.WAY).with_filter(KeyFilter("shop")):
+        tags = obj.tags
+        kind = kind_of(tags)
+        name = clean(tags.get("name:ja") or tags.get("name", ""))
+        if not kind or not name:
+            continue
+        branch = clean(tags.get("branch", ""))
+        hiragana = clean(tags.get("name:ja-Hira") or tags.get("name:ja_kana", ""))
+        if branch and branch not in name:
+            name, hiragana = f"{name} {branch}", ""
+        row = [f"{'node' if obj.is_node() else 'way'}/{obj.id}", kind, name[:100].strip(), hiragana]
+        if obj.is_node():
+            shops.append((*row, obj.lat, obj.lon))
+        else:
+            ways.append((row, {n.ref for n in obj.nodes}))
+
+    wanted = set().union(*(refs for _, refs in ways))
+    points = {
+        node.id: (node.lat, node.lon)
+        for node in osmium.FileProcessor(source, osmium.osm.NODE).with_filter(IdFilter(wanted))
+    }
+    for row, refs in ways:
+        found = [points[ref] for ref in refs if ref in points]
+        if found:
+            lats, lons = zip(*found)
+            shops.append((*row, (min(lats) + max(lats)) / 2, (min(lons) + max(lons)) / 2))
+
+    with open(target, "w", encoding="utf-8", newline="\n") as out:
+        for *texts, lat, lon in sorted(shops):
+            out.write("\t".join(texts) + f"\t{lat:.6f}\t{lon:.6f}\n")
+    print(f"{len(shops)}곳")
+
+
+if __name__ == "__main__":
+    main()

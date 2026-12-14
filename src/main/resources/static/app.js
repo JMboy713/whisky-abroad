@@ -3,6 +3,7 @@ const message = document.querySelector('#message');
 const mapElement = document.querySelector('#map');
 let stores = [];
 let onMapMove = null; // 홈 화면일 때만 지도 이동에 맞춰 목록을 갱신한다
+let backToList = () => showHome(); // 매장 화면에서 돌아갈 목록
 let onMapPick = null; // 매장 추가 화면일 때만 지도 클릭으로 위치를 고른다
 
 const map = L.map(mapElement, { renderer: L.canvas({ tolerance: 6 }) }).setView([35.6895, 139.7], 13);
@@ -11,7 +12,7 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
 }).addTo(map);
 const markers = L.layerGroup().addTo(map);
-const picked = L.layerGroup().addTo(map);
+const picked = L.layerGroup().addTo(map); // 선택한 매장이나 새로 찍은 위치
 map.on('moveend', () => onMapMove?.());
 map.on('click', (event) => onMapPick?.(event.latlng.wrap()));
 let view = 0; // 늦게 도착한 응답이 새 화면을 덮어쓰지 않도록 화면마다 번호를 매긴다
@@ -57,6 +58,7 @@ function show(...nodes) {
   picked.clearLayers();
   mapElement.classList.remove('picking');
   panel.replaceChildren(...nodes);
+  panel.parentElement.scrollTop = 0;
 }
 
 const today = () => new Date().toLocaleDateString('sv-SE');
@@ -71,49 +73,112 @@ function priceLine(item, extra = '') {
 
 const normalize = (text) => text.replace(/\s+/g, '').toLowerCase();
 
+const regionOf = (store) => [store.prefecture, store.city].filter(Boolean).join(' ') || '지역 미분류';
+
 function storeRow(store) {
   return el('button', { type: 'button', className: 'row', onclick: () => openStore(store.id) },
-    ...(store.hasPrices ? [el('span', { className: 'badge' }, '가격 있음')] : []), store.name);
+    ...(store.hasPrices ? [el('span', { className: 'badge' }, '가격 있음')] : []), store.name,
+    el('div', { className: 'muted' }, regionOf(store)));
 }
 
 // 가격이 공유된 매장을 먼저 보여준다
-function storeRows(found, limit) {
-  const sorted = [...found].sort((a, b) => b.hasPrices - a.hasPrices);
+function storeRows(found, limit = Infinity) {
+  const sorted = [...found].sort((a, b) => b.hasPrices - a.hasPrices || a.name.localeCompare(b.name, 'ko'));
   const rows = sorted.slice(0, limit).map(storeRow);
-  if (sorted.length > limit) rows.push(el('p', { className: 'muted' }, `외 ${sorted.length - limit}곳. 지도를 확대하거나 이름으로 찾아보세요.`));
+  if (sorted.length > limit) rows.push(el('p', { className: 'muted' }, `외 ${sorted.length - limit}곳`));
   return rows;
+}
+
+function groupBy(list, key) {
+  const groups = new Map();
+  for (const item of list) {
+    const value = key(item);
+    if (!groups.has(value)) groups.set(value, []);
+    groups.get(value).push(item);
+  }
+  return groups;
+}
+
+// 펼쳐 둔 지역은 매장을 보고 돌아와도 그대로 유지한다
+const openSections = new Set();
+
+function section(key, title, count, fill, onOpen) {
+  const body = el('div');
+  const node = el('details', {}, el('summary', {}, title, el('span', { className: 'count' }, `${count}곳`)), body);
+  // 매장이 수천 곳이라 펼칠 때만 내용을 만든다
+  const open = () => { if (!body.hasChildNodes()) body.append(...fill()); };
+  if (openSections.has(key)) {
+    open();
+    node.open = true;
+  }
+  node.firstChild.addEventListener('click', () => {
+    if (node.open) {
+      openSections.delete(key);
+    } else {
+      openSections.add(key);
+      open();
+      onOpen?.();
+    }
+  });
+  return node;
+}
+
+function regionSections() {
+  const prefectures = [...groupBy(stores, (store) => store.prefectureCode ?? 99)].sort(([a], [b]) => a - b);
+  return prefectures.map(([code, inPrefecture]) =>
+    section(`${code}`, inPrefecture[0].prefecture || '지역 미분류', inPrefecture.length, () =>
+      [...groupBy(inPrefecture, (store) => store.city || '기타')]
+        .sort(([a], [b]) => a.localeCompare(b, 'ko'))
+        .map(([city, inCity]) => section(`${code}/${city}`, city, inCity.length, () => storeRows(inCity),
+          () => map.fitBounds(L.latLngBounds(inCity.map((store) => [store.lat, store.lng])), { maxZoom: 15, padding: [40, 40] })))));
 }
 
 function showHome() {
   view++;
-  const query = el('input', { required: true, maxLength: 100, ariaLabel: '지역이나 매장 이름', placeholder: '예: 신주쿠, 오사카' });
-  const button = el('button', {}, '이동');
-  const form = el('form', { className: 'inline' }, query, button);
-  const results = el('div');
-  const updateList = () => {
+  backToList = showHome;
+  const visible = el('div');
+  const updateVisible = () => {
     const bounds = map.getBounds();
-    const visible = stores.filter((store) => bounds.contains([store.lat, store.lng]));
-    results.replaceChildren(el('h3', {}, `지도 화면 안 매장 ${visible.length}곳`), ...storeRows(visible, 50));
+    const inView = stores.filter((store) => bounds.contains([store.lat, store.lng]));
+    visible.replaceChildren(section('view', '지금 지도 화면', inView.length, () => storeRows(inView, 50)));
   };
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    run(async () => {
-      const q = normalize(query.value);
-      const found = stores.filter((store) => normalize(store.name).includes(q));
-      onMapMove = null;
-      results.replaceChildren(el('h3', {}, `매장 ${found.length}곳`), ...storeRows(found, 20));
-      const places = await api(`/places?q=${encodeURIComponent(query.value)}`);
-      results.append(el('h3', {}, '지역으로 이동'),
-        ...places.map((place) => el('button', {
-          type: 'button', className: 'row',
-          onclick: () => { showHome(); map.setView([place.lat, place.lng], 15); },
-        }, place.name || place.address, el('div', { className: 'muted' }, place.address))),
-        ...(places.length ? [] : [el('p', { className: 'muted' }, '일본에서 찾은 지역이 없습니다. 일본어로도 검색해 보세요.')]));
-    }, button);
-  };
-  show(form, el('p', {}, el('button', { type: 'button', className: 'plain', onclick: showAddStore }, '지도에 없는 매장 추가')), results);
-  onMapMove = updateList;
-  updateList();
+  show(
+    el('button', { type: 'button', className: 'plain', onclick: showAddStore }, '지도에 없는 매장 추가'),
+    el('h3', {}, '지도에서 보기'), visible,
+    el('h3', {}, '지역별 매장'), ...regionSections());
+  onMapMove = updateVisible;
+  updateVisible();
+}
+
+async function searchStores(q) {
+  const current = ++view;
+  backToList = () => run(() => searchStores(q));
+  // "도쿄 야마야"처럼 지역과 이름을 함께 써도 찾는다
+  const words = q.split(/\s+/).map(normalize);
+  const found = stores.filter((store) => {
+    const text = normalize(`${regionOf(store)} ${store.name} ${store.localName || ''}`);
+    return words.every((word) => text.includes(word));
+  });
+  const areas = el('div', {}, el('p', { className: 'muted' }, '찾는 중…'));
+  show(el('h2', {}, `'${q}' 매장 ${found.length}곳`), ...storeRows(found, 50), el('h3', {}, '지역으로 이동'), areas);
+  try {
+    const places = await api(`/places?q=${encodeURIComponent(q)}`);
+    if (current !== view) return;
+    areas.replaceChildren(
+      ...places.map((place) => el('button', {
+        type: 'button', className: 'row',
+        onclick: () => { openSections.add('view'); showHome(); map.setView([place.lat, place.lng], 15); },
+      }, place.name || place.address, el('div', { className: 'muted' }, place.address))),
+      ...(places.length ? [] : [el('p', { className: 'muted' }, '일본에서 찾은 지역이 없습니다.')]));
+  } catch (error) {
+    areas.replaceChildren(el('p', { className: 'muted' }, error.message));
+  }
+}
+
+function selectOnMap(store) {
+  L.circleMarker([store.lat, store.lng], {
+    radius: 14, weight: 4, color: '#111', fillColor: '#ffc400', fillOpacity: 1, interactive: false,
+  }).addTo(picked);
 }
 
 function showAddStore() {
@@ -136,7 +201,7 @@ function showAddStore() {
   onMapPick = (latlng) => {
     position = latlng;
     picked.clearLayers();
-    L.circleMarker(latlng, { radius: 10, color: '#1d5fa8', interactive: false }).addTo(picked);
+    L.circleMarker(latlng, { radius: 11, weight: 4, color: '#111', fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(picked);
     status.textContent = '위치를 골랐습니다. 다시 누르면 옮길 수 있습니다.';
     button.disabled = false;
   };
@@ -149,11 +214,16 @@ async function renderStore(id) {
   const { store, latestPrices, posts } = await api(`/stores/${id}`);
   if (current !== view) return;
   const link = el('a', {
-    href: `https://www.google.com/maps/search/${encodeURIComponent(store.name)}/@${store.lat},${store.lng},17z`,
+    href: `https://www.google.com/maps/search/${encodeURIComponent(store.localName || store.name)}/@${store.lat},${store.lng},17z`,
     target: '_blank', rel: 'noopener',
   }, 'Google 지도에서 찾아보기');
   show(
-    el('h2', {}, store.name), link,
+    el('p', {}, el('button', { type: 'button', className: 'plain', onclick: () => backToList() }, '← 목록으로')),
+    el('h2', {}, store.name),
+    el('div', { className: 'muted' }, regionOf(store)),
+    ...(store.localName && store.localName !== store.name ? [el('div', { className: 'muted' }, `현지 이름: ${store.localName}`)] : []),
+    link,
+    ...(store.mixedRetail ? [el('p', { className: 'muted' }, '주류 전문점이 아닙니다. 주류를 파는지는 지점마다 다를 수 있습니다.')] : []),
     el('p', {}, el('button', { type: 'button', onclick: () => showPostForm(store) }, '가격 공유하기')),
     el('h3', {}, '최근 확인된 가격'),
     ...(latestPrices.length
@@ -164,6 +234,7 @@ async function renderStore(id) {
       el('div', { className: 'muted' }, `${post.nickname} · ${post.visitedOn} 방문`),
       ...post.items.map((item) => priceLine(item)),
       ...(post.memo ? [el('p', {}, post.memo)] : []))));
+  selectOnMap(store);
   map.setView([store.lat, store.lng], Math.max(map.getZoom(), 16));
 }
 
@@ -213,18 +284,21 @@ function showPostForm(store) {
       await renderStore(store.id);
     }, button);
   };
-  show(el('h2', {}, `${store.name} 가격 공유`), el('br'), form);
+  show(el('p', {}, el('button', { type: 'button', className: 'plain', onclick: () => openStore(store.id) }, '← 매장으로')),
+    el('h2', {}, `${store.name} 가격 공유`), el('br'), form);
+  selectOnMap(store);
 }
 
 async function searchPrices(q) {
   const current = ++view;
+  backToList = () => run(() => searchPrices(q));
   const prices = await api(`/prices?q=${encodeURIComponent(q)}`);
   if (current !== view) return;
   show(el('h2', {}, `'${q}' 가격`),
     el('p', { className: 'muted' }, '매장별 최근 가격을 싼 순서로 보여줍니다. 용량과 면세 여부를 함께 확인하세요.'),
     ...prices.map((price) => el('button', {
       type: 'button', className: 'row', onclick: () => openStore(price.store.id),
-    }, price.store.name, priceLine(price.item, ` · ${price.visitedOn}`))),
+    }, price.store.name, el('div', { className: 'muted' }, regionOf(price.store)), priceLine(price.item, ` · ${price.visitedOn}`))),
     ...(prices.length ? [] : [el('p', {}, '공유된 가격이 없습니다.')]));
 }
 
@@ -238,17 +312,22 @@ function drawMarkers() {
   // 가격이 있는 매장을 나중에 그려 위에 보이게 한다
   for (const store of [...stores].sort((a, b) => a.hasPrices - b.hasPrices)) {
     L.circleMarker([store.lat, store.lng], {
-      radius: store.hasPrices ? 10 : 6, weight: 2, color: '#fff', fillOpacity: 0.95,
-      fillColor: store.hasPrices ? '#c2410c' : '#7a6a58', bubblingMouseEvents: false,
+      radius: store.hasPrices ? 11 : 7, weight: 2, color: '#fff', fillOpacity: 1,
+      fillColor: store.hasPrices ? '#d6006c' : '#4c1d95', bubblingMouseEvents: false,
     }).bindTooltip(el('span', {}, store.name)).on('click', () => openStore(store.id)).addTo(markers);
   }
 }
 
 document.querySelector('#home').onclick = () => run(async () => { await loadStores(); showHome(); });
-document.querySelector('#search').onsubmit = (event) => {
+const search = document.querySelector('#search');
+const PLACEHOLDERS = { store: '예: 도쿄 야마야', whisky: '예: 야마자키 12년' };
+const updatePlaceholder = () => { search.q.placeholder = PLACEHOLDERS[search.type.value]; };
+search.type.onchange = updatePlaceholder;
+updatePlaceholder();
+search.onsubmit = (event) => {
   event.preventDefault();
-  const q = event.target.q.value.trim();
-  if (q) run(() => searchPrices(q));
+  const q = search.q.value.trim();
+  if (q) run(() => (search.type.value === 'store' ? searchStores(q) : searchPrices(q)));
 };
 
 run(async () => {

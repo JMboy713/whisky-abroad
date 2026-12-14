@@ -76,10 +76,12 @@ public class ApiController {
 	@PostMapping("/stores")
 	@ResponseStatus(HttpStatus.CREATED)
 	public StoreView addStore(@Valid @RequestBody NewStore request) {
-		if (!places.isInJapan(request.lat(), request.lng())) {
-			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "지금은 일본 매장만 등록할 수 있습니다.");
-		}
-		return StoreView.of(stores.save(new Store(null, request.name().strip(), request.lat(), request.lng())), false);
+		double lat = request.lat();
+		double lng = request.lng();
+		int prefecture = places.findPrefecture(lat, lng).orElseThrow(() -> new ResponseStatusException(
+				HttpStatus.BAD_REQUEST, "지금은 일본 매장만 등록할 수 있습니다. 지도에서 육지를 눌렀는지도 확인해 주세요."));
+		String city = stores.findNearest(prefecture, lat, lng).map(Store::getCity).orElse(null);
+		return StoreView.of(stores.save(new Store(request.name().strip(), prefecture, city, lat, lng)), false);
 	}
 
 	@GetMapping("/stores/{id}")

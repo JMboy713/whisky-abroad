@@ -3,6 +3,7 @@ package com.whiskyabroad.web;
 import com.whiskyabroad.post.PriceItem;
 import com.whiskyabroad.post.PricePost;
 import com.whiskyabroad.post.TaxType;
+import com.whiskyabroad.store.Prefectures;
 import com.whiskyabroad.store.Store;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -22,9 +23,12 @@ final class Dtos {
 
 	record PlaceView(String name, String address, double lat, double lng) {}
 
-	record StoreView(Long id, String osmId, String name, double lat, double lng, boolean hasPrices) {
+	record StoreView(Long id, String osmId, String name, String localName, boolean mixedRetail,
+			Integer prefectureCode, String prefecture, String city, double lat, double lng, boolean hasPrices) {
 		static StoreView of(Store s, boolean hasPrices) {
-			return new StoreView(s.getId(), s.getOsmId(), s.getName(), s.getLat(), s.getLng(), hasPrices);
+			return new StoreView(s.getId(), s.getOsmId(), s.getName(), s.getLocalName(), s.isMixedRetail(),
+					s.getPrefecture(), Prefectures.nameOf(s.getPrefecture()), s.getCity(),
+					s.getLat(), s.getLng(), hasPrices);
 		}
 	}
 

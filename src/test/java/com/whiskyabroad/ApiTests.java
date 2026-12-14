@@ -11,13 +11,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.whiskyabroad.place.Nominatim;
 import com.whiskyabroad.store.Store;
 import com.whiskyabroad.store.StoreRepository;
+import com.whiskyabroad.store.StoreSeeder;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,10 +32,11 @@ class ApiTests {
 
 	@Autowired MockMvc mvc;
 	@Autowired StoreRepository stores;
+	@Autowired StoreSeeder seeder;
 	@MockitoBean Nominatim places;
 
 	private Store store(String name) {
-		return stores.save(new Store(null, name, 35, 139));
+		return stores.save(new Store(name, 13, "신주쿠구", 35.69, 139.7));
 	}
 
 	private ResultActions postJson(String path, String json) throws Exception {
@@ -48,9 +52,11 @@ class ApiTests {
 
 	@Test
 	void registersOnlyStoresInJapan() throws Exception {
-		when(places.isInJapan(35.69, 139.7)).thenReturn(true);
+		store("이웃 매장");
+		when(places.findPrefecture(35.69, 139.7)).thenReturn(Optional.of(13));
 		postJson("/api/stores", "{\"name\":\"테스트 리쿼\",\"lat\":35.69,\"lng\":139.7}")
-				.andExpect(status().isCreated()).andExpect(jsonPath("$.hasPrices").value(false));
+				.andExpect(status().isCreated()).andExpect(jsonPath("$.hasPrices").value(false))
+				.andExpect(jsonPath("$.prefecture").value("도쿄도")).andExpect(jsonPath("$.city").value("신주쿠구"));
 		postJson("/api/stores", "{\"name\":\"한국 매장\",\"lat\":37.5,\"lng\":127}")
 				.andExpect(status().isBadRequest());
 		postJson("/api/stores", "{\"name\":\"위치 없음\"}").andExpect(status().isBadRequest());
@@ -69,6 +75,22 @@ class ApiTests {
 	@Test
 	void loadsSeedStores() {
 		assertThat(stores.findAll()).extracting(Store::getOsmId).containsExactly("node/1", "way/2");
+	}
+
+	@Test
+	void seedingAgainUpdatesNamesButKeepsPosts() throws Exception {
+		Store shop = stores.findAll().get(0);
+		share(shop, "야마자키", 100, "2026-11-01").andExpect(status().isCreated());
+		ReflectionTestUtils.setField(shop, "name", "テスト");
+
+		seeder.run(null);
+
+		assertThat(stores.count()).isEqualTo(2);
+		mvc.perform(get("/api/stores/" + shop.getId()))
+				.andExpect(jsonPath("$.store.name").value("테스트 주류점"))
+				.andExpect(jsonPath("$.store.prefecture").value("홋카이도"))
+				.andExpect(jsonPath("$.store.localName").value("テスト酒店"))
+				.andExpect(jsonPath("$.posts", hasSize(1)));
 	}
 
 	@Test

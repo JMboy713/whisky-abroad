@@ -7,7 +7,19 @@
 
 ## 실행
 JDK 17로 `./gradlew bootRun` (Windows: `.\gradlew.bat bootRun`) 실행 후 http://localhost:8080 접속.
-API 키나 결제 등록은 필요 없습니다. 테스트는 `./gradlew test`.
+지도와 가격 보기는 키 없이 됩니다. 테스트는 `./gradlew test`.
+
+### 로그인 설정
+가격을 올리려면 카카오나 네이버 로그인 키가 필요합니다. `.env.example`을 `.env`로 복사해 채우고 앱을 다시 켜세요.
+하나만 넣으면 그 로그인만 화면에 나옵니다. 포트를 바꿔 실행하면 아래 주소의 포트도 바꿔야 합니다.
+
+- **카카오** ([developers.kakao.com](https://developers.kakao.com)): 앱을 만들고 카카오 로그인을 켭니다.
+  REST API 키가 `KAKAO_CLIENT_ID`, 클라이언트 시크릿이 `KAKAO_CLIENT_SECRET`입니다.
+  리다이렉트 URI: `http://localhost:8080/login/oauth2/code/kakao`
+- **네이버** ([developers.naver.com](https://developers.naver.com)): 애플리케이션을 등록하고 사용 API로 네이버 로그인을 고릅니다.
+  서비스 URL은 `http://localhost:8080`, Callback URL은 `http://localhost:8080/login/oauth2/code/naver`입니다.
+
+이메일, 실명, 접근 토큰은 저장하지 않고 로그인 식별자와 서비스에서 쓰는 닉네임만 저장합니다.
 
 ## 데이터
 - 네이버 카페 글은 자동 수집하지 않습니다. 가격은 사용자가 직접 올린 것만 저장합니다.
@@ -25,7 +37,7 @@ API 키나 결제 등록은 필요 없습니다. 테스트는 `./gradlew test`.
 - `python tools/shop_report.py`는 추가·삭제·변경된 매장을 `build/shop-report.csv`로 만듭니다. 엑셀에서 열 수 있습니다.
 
 ## 공개 전에 필요한 것
-- 로그인, 글과 매장의 수정·삭제·신고, 요청 횟수 제한, PostgreSQL 전환
+- 회원 탈퇴, 개인정보 처리방침, 글 신고, 잘못 등록한 매장의 수정·삭제, 요청 횟수 제한, PostgreSQL 전환, HTTPS
 - `nominatim.user-agent`를 서비스를 식별할 수 있는 값으로 변경
 - OSM 공개 지도 타일과 검색 서버는 소규모용이라, 이용자가 늘면 다른 제공자로 교체
 

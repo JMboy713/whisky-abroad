@@ -38,9 +38,14 @@ final class Dtos {
 		}
 	}
 
-	record PostView(Long id, String nickname, LocalDate visitedOn, String memo, List<ItemView> items) {
-		static PostView of(PricePost p) {
-			return new PostView(p.getId(), p.getNickname(), p.getVisitedOn(), p.getMemo(),
+	/** nickname이 null이면 로그인하지 않은 상태 */
+	record MeView(String nickname, List<String> providers) {}
+
+	record NewNickname(@NotBlank @Size(min = 2, max = 20) String nickname) {}
+
+	record PostView(Long id, String nickname, boolean mine, LocalDate visitedOn, String memo, List<ItemView> items) {
+		static PostView of(PricePost p, Long memberId) {
+			return new PostView(p.getId(), p.getNickname(), p.isWrittenBy(memberId), p.getVisitedOn(), p.getMemo(),
 					p.getItems().stream().map(ItemView::of).toList());
 		}
 	}
@@ -60,6 +65,6 @@ final class Dtos {
 	record NewItem(@NotBlank @Size(max = 100) String whiskyName, @Min(1) @Max(10_000) int volumeMl,
 			@Min(1) @Max(100_000_000) int priceJpy, @NotNull TaxType taxType) {}
 
-	record NewPost(@NotBlank @Size(max = 30) String nickname, @NotNull @PastOrPresent LocalDate visitedOn,
+	record NewPost(@NotNull @PastOrPresent LocalDate visitedOn,
 			@Size(max = 1000) String memo, @NotEmpty @Size(max = 50) List<@NotNull @Valid NewItem> items) {}
 }

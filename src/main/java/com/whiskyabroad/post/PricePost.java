@@ -1,5 +1,6 @@
 package com.whiskyabroad.post;
 
+import com.whiskyabroad.member.Member;
 import com.whiskyabroad.store.Store;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -27,6 +28,10 @@ public class PricePost {
 	@ManyToOne(fetch = FetchType.LAZY, optional = false)
 	private Store store;
 
+	@ManyToOne(fetch = FetchType.LAZY)
+	private Member member;
+
+	/** 올릴 당시의 닉네임. 로그인 기능이 생기기 전에 올린 글에만 쓴다. */
 	@Column(nullable = false, length = 30)
 	private String nickname;
 
@@ -46,11 +51,21 @@ public class PricePost {
 	protected PricePost() {
 	}
 
-	public PricePost(Store store, String nickname, LocalDate visitedOn, String memo) {
+	public PricePost(Store store, Member member) {
 		this.store = store;
-		this.nickname = nickname.strip();
+		this.member = member;
+		this.nickname = member.getNickname();
+	}
+
+	/** 방문 정보를 새로 쓰고 가격 목록을 비운다. 이어서 addItem으로 가격을 채운다. */
+	public void rewrite(LocalDate visitedOn, String memo) {
 		this.visitedOn = visitedOn;
 		this.memo = memo == null ? "" : memo.strip();
+		items.clear();
+	}
+
+	public boolean isWrittenBy(Long memberId) {
+		return member != null && member.getId().equals(memberId);
 	}
 
 	public void addItem(String whiskyName, int volumeMl, int priceJpy, TaxType taxType) {
@@ -59,7 +74,7 @@ public class PricePost {
 
 	public Long getId() { return id; }
 	public Store getStore() { return store; }
-	public String getNickname() { return nickname; }
+	public String getNickname() { return member == null ? nickname : member.getNickname(); }
 	public LocalDate getVisitedOn() { return visitedOn; }
 	public String getMemo() { return memo; }
 	public List<PriceItem> getItems() { return items; }

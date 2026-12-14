@@ -15,6 +15,7 @@ const markers = L.layerGroup().addTo(map);
 const picked = L.layerGroup().addTo(map); // 선택한 매장이나 새로 찍은 위치
 map.on('moveend', () => onMapMove?.());
 map.on('click', (event) => onMapPick?.(event.latlng.wrap()));
+let me = { nickname: null, providers: [] }; // nickname이 null이면 로그인하지 않은 상태
 let view = 0; // 늦게 도착한 응답이 새 화면을 덮어쓰지 않도록 화면마다 번호를 매긴다
 
 // 사용자 입력은 항상 텍스트 노드로만 넣는다 (XSS 방지)
@@ -24,15 +25,69 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-async function api(path, body) {
-  const response = await fetch(`/api${path}`, body && {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+async function api(path, body, method = body ? 'POST' : 'GET') {
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (method !== 'GET') {
+    const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/);
+    if (token) headers['X-XSRF-TOKEN'] = decodeURIComponent(token[1]);
+  }
+  const response = await fetch(`/api${path}`, { method, headers, body: body && JSON.stringify(body) });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    await loadMe();
+    throw new Error('로그인이 풀렸습니다. 오른쪽 위에서 다시 로그인해 주세요.');
+  }
   if (!response.ok) throw new Error(data.message || '요청을 처리하지 못했습니다.');
   return data;
+}
+
+async function loadMe() {
+  me = await api('/me');
+  const account = document.querySelector('#account');
+  account.textContent = me.nickname ?? '로그인';
+  account.hidden = false;
+}
+
+const PROVIDERS = { kakao: '카카오로 로그인', naver: '네이버로 로그인' };
+
+// storeId가 있으면 로그인한 뒤 그 매장으로 돌아온다
+function showLogin(storeId) {
+  view++;
+  const remember = () => {
+    if (storeId) sessionStorage.setItem('returnStore', storeId);
+    else sessionStorage.removeItem('returnStore');
+  };
+  show(
+    el('h2', {}, '로그인'),
+    el('p', { className: 'muted' }, '가격을 올리거나 매장을 추가하려면 로그인이 필요합니다. 이메일과 실명은 저장하지 않습니다.'),
+    ...me.providers.map((name) => el('a', { className: `login ${name}`, href: `/oauth2/authorization/${name}`, onclick: remember }, PROVIDERS[name])),
+    ...(me.providers.length ? [] : [el('p', {}, '아직 로그인 키가 설정되지 않았습니다. README의 로그인 설정을 확인해 주세요.')]),
+    el('button', { type: 'button', className: 'plain', onclick: () => (storeId ? openStore(storeId) : showHome()) }, '돌아가기'));
+}
+
+function showAccount() {
+  view++;
+  const nickname = el('input', { required: true, minLength: 2, maxLength: 20, value: me.nickname });
+  const button = el('button', {}, '저장');
+  const form = el('form', { className: 'stack' }, el('label', {}, '닉네임 (글에 표시됩니다)', nickname), button);
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    run(async () => {
+      await api('/me', { nickname: nickname.value }, 'PUT');
+      await loadMe();
+      showMessage('닉네임을 바꿨습니다.');
+    }, button);
+  };
+  const logout = el('button', {
+    type: 'button', className: 'plain',
+    onclick: () => run(async () => {
+      await api('/logout', undefined, 'POST');
+      await loadMe();
+      showHome();
+    }, logout),
+  }, '로그아웃');
+  show(el('h2', {}, '내 정보'), el('br'), form, el('br'), logout);
 }
 
 function showMessage(text = '') {
@@ -183,6 +238,7 @@ function selectOnMap(store) {
 }
 
 function showAddStore() {
+  if (!me.nickname) return showLogin();
   view++;
   let position;
   const name = el('input', { required: true, maxLength: 100, placeholder: '예: 신주쿠 OO리쿼' });
@@ -234,19 +290,37 @@ async function renderStore(id) {
     ...posts.map((post) => el('article', { className: 'post' },
       el('div', { className: 'muted' }, `${post.nickname} · ${post.visitedOn} 방문`),
       ...post.items.map((item) => priceLine(item)),
-      ...(post.memo ? [el('p', {}, post.memo)] : []))));
+      ...(post.memo ? [el('p', {}, post.memo)] : []),
+      ...(post.mine ? [postActions(store, post)] : []))));
   selectOnMap(store);
   map.setView([store.lat, store.lng], Math.max(map.getZoom(), 16));
 }
 
-function itemFields() {
+function postActions(store, post) {
+  const remove = el('button', {
+    type: 'button', className: 'plain',
+    onclick: () => {
+      if (!confirm('이 글을 지울까요? 되돌릴 수 없습니다.')) return;
+      run(async () => {
+        await api(`/posts/${post.id}`, undefined, 'DELETE');
+        await loadStores();
+        await renderStore(store.id);
+      }, remove);
+    },
+  }, '삭제');
+  return el('div', { className: 'actions' },
+    el('button', { type: 'button', className: 'plain', onclick: () => showPostForm(store, post) }, '수정'), remove);
+}
+
+function itemFields(item = { whiskyName: '', priceJpy: '', volumeMl: 700, taxType: 'TAX_INCLUDED' }) {
   const field = (text, input, className = '') => el('label', { className }, text, input);
   const option = (value, text) => el('option', { value }, text);
   const fieldset = el('fieldset', {},
-    field('위스키', el('input', { name: 'whiskyName', required: true, maxLength: 100, placeholder: '예: 야마자키 12년' }), 'wide'),
-    field('가격(엔)', el('input', { name: 'priceJpy', type: 'number', min: 1, max: 100000000, required: true })),
-    field('용량(ml)', el('input', { name: 'volumeMl', type: 'number', min: 1, max: 10000, value: 700, required: true })),
+    field('위스키', el('input', { name: 'whiskyName', value: item.whiskyName, required: true, maxLength: 100, placeholder: '예: 야마자키 12년' }), 'wide'),
+    field('가격(엔)', el('input', { name: 'priceJpy', type: 'number', min: 1, max: 100000000, value: item.priceJpy, required: true })),
+    field('용량(ml)', el('input', { name: 'volumeMl', type: 'number', min: 1, max: 10000, value: item.volumeMl, required: true })),
     field('구분', el('select', { name: 'taxType' }, ...Object.entries(TAX_LABELS).map(([value, text]) => option(value, text)))));
+  fieldset.querySelector('select').value = item.taxType;
   fieldset.append(el('button', {
     type: 'button', className: 'plain wide',
     onclick: () => { if (fieldset.parentElement.children.length > 1) fieldset.remove(); },
@@ -254,15 +328,16 @@ function itemFields() {
   return fieldset;
 }
 
-function showPostForm(store) {
+// post가 있으면 그 글을 고친다
+function showPostForm(store, post) {
+  if (!me.nickname) return showLogin(store.id);
   view++;
-  const nickname = el('input', { required: true, maxLength: 30 });
-  const visitedOn = el('input', { type: 'date', required: true, max: today(), value: today() });
-  const memo = el('textarea', { rows: 3, maxLength: 1000, placeholder: '재고, 구매 제한, 할인 조건 등' });
-  const items = el('div', { className: 'stack' }, itemFields());
-  const button = el('button', {}, '올리기');
+  const visitedOn = el('input', { type: 'date', required: true, max: today(), value: post?.visitedOn ?? today() });
+  const memo = el('textarea', { rows: 3, maxLength: 1000, placeholder: '재고, 구매 제한, 할인 조건 등', value: post?.memo ?? '' });
+  const items = el('div', { className: 'stack' }, ...(post ? post.items.map((item) => itemFields(item)) : [itemFields()]));
+  const button = el('button', {}, post ? '저장' : '올리기');
   const form = el('form', { className: 'stack' },
-    el('label', {}, '닉네임', nickname), el('label', {}, '방문일', visitedOn), items,
+    el('label', {}, '방문일', visitedOn), items,
     el('button', {
       type: 'button', className: 'plain',
       onclick: () => { if (items.children.length < 50) items.append(itemFields()); },
@@ -271,8 +346,8 @@ function showPostForm(store) {
   form.onsubmit = (event) => {
     event.preventDefault();
     run(async () => {
-      await api(`/stores/${store.id}/posts`, {
-        nickname: nickname.value, visitedOn: visitedOn.value, memo: memo.value,
+      await api(post ? `/posts/${post.id}` : `/stores/${store.id}/posts`, {
+        visitedOn: visitedOn.value, memo: memo.value,
         items: [...items.children].map((row) => {
           const value = (name) => row.querySelector(`[name=${name}]`).value;
           return {
@@ -280,13 +355,13 @@ function showPostForm(store) {
             volumeMl: Number(value('volumeMl')), taxType: value('taxType'),
           };
         }),
-      });
+      }, post ? 'PUT' : 'POST');
       await loadStores();
       await renderStore(store.id);
     }, button);
   };
   show(el('p', {}, el('button', { type: 'button', className: 'plain', onclick: () => openStore(store.id) }, '← 매장으로')),
-    el('h2', {}, `${store.name} 가격 공유`), el('br'), form);
+    el('h2', {}, `${store.name} ${post ? '글 수정' : '가격 공유'}`), el('br'), form);
   selectOnMap(store);
 }
 
@@ -320,6 +395,7 @@ function drawMarkers() {
 }
 
 document.querySelector('#home').onclick = () => run(async () => { await loadStores(); showHome(); });
+document.querySelector('#account').onclick = () => (me.nickname ? showAccount() : showLogin());
 const search = document.querySelector('#search');
 const PLACEHOLDERS = { store: '예: 도쿄 야마야', whisky: '예: 야마자키 12년' };
 const updatePlaceholder = () => { search.q.placeholder = PLACEHOLDERS[search.type.value]; };
@@ -332,6 +408,13 @@ search.onsubmit = (event) => {
 };
 
 run(async () => {
-  await loadStores();
+  await Promise.all([loadStores(), loadMe()]);
   showHome();
+  const returnStore = sessionStorage.getItem('returnStore');
+  sessionStorage.removeItem('returnStore');
+  if (new URLSearchParams(location.search).has('loginError')) {
+    history.replaceState(null, '', '/');
+    throw new Error('로그인하지 못했습니다. 다시 시도해 주세요.');
+  }
+  if (returnStore && me.nickname) await renderStore(returnStore);
 });

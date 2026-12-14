@@ -1,5 +1,7 @@
 package com.whiskyabroad.web;
 
+import com.whiskyabroad.member.Member;
+import com.whiskyabroad.member.MemberRepository;
 import com.whiskyabroad.place.Nominatim;
 import com.whiskyabroad.post.PriceItem;
 import com.whiskyabroad.post.PriceItemRepository;
@@ -15,6 +17,7 @@ import com.whiskyabroad.web.Dtos.PriceView;
 import com.whiskyabroad.web.Dtos.StoreDetail;
 import com.whiskyabroad.web.Dtos.StoreView;
 import jakarta.validation.Valid;
+import java.security.Principal;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -24,9 +27,11 @@ import java.util.Set;
 import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -41,13 +46,15 @@ public class ApiController {
 	private final StoreRepository stores;
 	private final PricePostRepository posts;
 	private final PriceItemRepository items;
+	private final MemberRepository members;
 	private final Nominatim places;
 
 	public ApiController(StoreRepository stores, PricePostRepository posts, PriceItemRepository items,
-			Nominatim places) {
+			MemberRepository members, Nominatim places) {
 		this.stores = stores;
 		this.posts = posts;
 		this.items = items;
+		this.members = members;
 		this.places = places;
 	}
 
@@ -86,23 +93,56 @@ public class ApiController {
 
 	@GetMapping("/stores/{id}")
 	@Transactional(readOnly = true)
-	public StoreDetail store(@PathVariable Long id) {
+	public StoreDetail store(@PathVariable Long id, Principal principal) {
+		Long memberId = principal == null ? null : Long.valueOf(principal.getName());
 		Store store = findStore(id);
 		List<PricePost> storePosts = posts.findByStoreNewestFirst(id);
 		List<PriceView> latest = latestPerStore(storePosts.stream().flatMap(p -> p.getItems().stream())).stream()
 				.map(PriceView::of)
 				.sorted(Comparator.comparing(p -> p.item().whiskyName()))
 				.toList();
-		return new StoreDetail(StoreView.of(store, !storePosts.isEmpty()), latest, storePosts.stream().map(PostView::of).toList());
+		return new StoreDetail(StoreView.of(store, !storePosts.isEmpty()), latest,
+				storePosts.stream().map(p -> PostView.of(p, memberId)).toList());
 	}
 
 	@PostMapping("/stores/{id}/posts")
 	@ResponseStatus(HttpStatus.CREATED)
 	@Transactional
-	public PostView addPost(@PathVariable Long id, @Valid @RequestBody NewPost request) {
-		PricePost post = new PricePost(findStore(id), request.nickname(), request.visitedOn(), request.memo());
+	public PostView addPost(@PathVariable Long id, @Valid @RequestBody NewPost request, Principal principal) {
+		Member member = members.findById(Long.valueOf(principal.getName()))
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "다시 로그인해 주세요."));
+		PricePost post = new PricePost(findStore(id), member);
+		fill(post, request);
+		return PostView.of(posts.save(post), member.getId());
+	}
+
+	@PutMapping("/posts/{id}")
+	@Transactional
+	public PostView editPost(@PathVariable Long id, @Valid @RequestBody NewPost request, Principal principal) {
+		PricePost post = findOwnPost(id, principal);
+		fill(post, request);
+		return PostView.of(post, Long.valueOf(principal.getName()));
+	}
+
+	@DeleteMapping("/posts/{id}")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@Transactional
+	public void deletePost(@PathVariable Long id, Principal principal) {
+		posts.delete(findOwnPost(id, principal));
+	}
+
+	private static void fill(PricePost post, NewPost request) {
+		post.rewrite(request.visitedOn(), request.memo());
 		request.items().forEach(i -> post.addItem(i.whiskyName(), i.volumeMl(), i.priceJpy(), i.taxType()));
-		return PostView.of(posts.save(post));
+	}
+
+	private PricePost findOwnPost(Long id, Principal principal) {
+		PricePost post = posts.findById(id)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "글을 찾을 수 없습니다."));
+		if (!post.isWrittenBy(Long.valueOf(principal.getName()))) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, "내가 쓴 글만 고치거나 지울 수 있습니다.");
+		}
+		return post;
 	}
 
 	/** 위스키 이름으로 매장별 최신 가격을 찾아 싼 순서로 돌려준다. */
